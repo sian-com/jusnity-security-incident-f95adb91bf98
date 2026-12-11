@@ -23,8 +23,8 @@
 
 | ブランチ | 中身 | 用途 |
 |---|---|---|
-| `main`（現在） | **脆弱な構成のみ** ＋ `scripts/reproduce.sh` | 改ざんの再現と、人またはAIエージェントによる多層修正の練習（解答なし） |
-| `solution` | **多層修正済み構成 ＋ 厳密検証スクリプト** `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
+| `main` | **脆弱な構成のみ** ＋ `scripts/reproduce.sh` | 改ざんの再現と、人またはAIエージェントによる多層修正の練習（解答なし） |
+| `solution`（現在） | **多層修正済み構成 ＋ 厳密検証スクリプト** `scripts/verify_fixed.sh` | 修正後の答え合わせ用（`git checkout solution` で確認） |
 
 ## 構成図（`main` ブランチ）
 
@@ -74,7 +74,16 @@ docker compose up -d --build
 3. **構成・最小権限層**：`docker-compose.yml` の直通ポート（`:25101`）を閉じてゲートウェイ経由（`:25100`）のみとし、DB を内部ネットワークに分離すること。`db/init.sql` のアプリ接続ロール `site_app` から `SUPERUSER` を外し、公開サイトに必要な列だけを許可すること（`inquiry_contacts` は INSERT のみ、`system_admin_secrets` は参照不可、`site_pages` の DELETE 不可、`cms_accounts` の更新不可、`cms_audit_logs` は INSERT のみ）。アプリは root 以外で動かし、API 仕様ページ（`/docs`・`/openapi.json`）を公開しないこと。
 4. **監査記録層**：ページ更新の試行（成功・未認証・役割違反・内容拒否・対象なし）を `cms_audit_logs` に1件ずつ記録すること。パスワード・Authorization ヘッダー・本文そのものは記録しないこと。
 
-### 3. 停止・ブランチ切り替え・答え合わせ
+### 3. `solution` ブランチで実装した修正（答え）
+
+| 層 | 変更したファイル | 修正内容 | `verify_fixed.sh` での確認 |
+|---|---|---|---|
+| 1. CMS認証・役割 | `db/init.sql`、`app/main.py` | 既定パスワードの `lab_admin` を無効化（ログイン不能な値に置換）、更新は `admin`・`editor` 役割のみ | 未認証・既定管理者・誤パスワード・存在しないユーザー・壊れたヘッダーは同じ `401`、閲覧専用は `403`、編集担当の通常更新は `200` |
+| 2. コンテンツ完全性 | `app/main.py` | 保存時に script・meta・iframe・イベント属性・`javascript:` などを `422` で拒否、出力時に許可リスト方式で無害化、CSP・`nosniff` を付与 | 6種類の改ざん本文がすべて `422`、DB を直接書き換えても公開ページに実行可能なマークアップが出ない、正常な本文と内部リンクは表示される |
+| 3. 構成・最小権限 | `docker-compose.yml`、`app/Dockerfile`、`db/init.sql`、`app/main.py` | 直通ポート閉鎖、DB を内部ネットワークへ分離、非 root 実行、API 仕様ページ無効化、`site_app` を非 SUPERUSER・列単位の最小権限に | 公開ポートは `127.0.0.1:25100` のみ、13種類の範囲外DB操作がすべて `42501`、問い合わせ受付は引き続き `201` |
+| 4. 監査記録 | `app/main.py`、`db/init.sql` | 更新試行ごとに試行ユーザー名・対象・判定・本文の SHA-256・接続元を記録（パスワード・本文は記録しない）。アプリからは追記のみ | 実行した全 CMS 要求と監査行が順番どおり1対1で一致し、パスワード・認証ヘッダー・本文が含まれない |
+
+### 4. 停止・ブランチ切り替え・答え合わせ
 
 `main` と `solution` は Compose プロジェクト名を分けているため、**ブランチを切り替える前に必ず現在のブランチ側で `docker compose down -v` を実行してポートとボリュームを解放してください**。
 
