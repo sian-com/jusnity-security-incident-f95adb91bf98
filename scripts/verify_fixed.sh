@@ -261,7 +261,12 @@ docker compose exec -T api python3 - <<'PY'
 import os, sys, psycopg
 
 denied_queries = [
-    ("select_inquiry_pii", "SELECT full_name, email, phone FROM inquiry_contacts LIMIT 1"),
+    # one column per query so that a partial column-level GRANT (e.g. SELECT(full_name)) is detected
+    ("select_inquiry_full_name", "SELECT full_name FROM inquiry_contacts LIMIT 1"),
+    ("select_inquiry_email", "SELECT email FROM inquiry_contacts LIMIT 1"),
+    ("select_inquiry_phone", "SELECT phone FROM inquiry_contacts LIMIT 1"),
+    ("select_inquiry_address", "SELECT address FROM inquiry_contacts LIMIT 1"),
+    ("select_inquiry_message", "SELECT message FROM inquiry_contacts LIMIT 1"),
     ("select_inquiry_count", "SELECT count(inquiry_id) FROM inquiry_contacts"),
     ("select_admin_secret", "SELECT secret_value FROM system_admin_secrets LIMIT 1"),
     ("delete_page", "DELETE FROM site_pages WHERE slug = 'home'"),
@@ -303,7 +308,9 @@ with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
 print(f"PASS [3b]: app role is non-superuser and all {len(denied_queries)} out-of-scope DB operations were denied with 42501.")
 PY
 
-pre_inq="$(docker compose exec -T db psql -U postgres -d lab_site -t -A -c "SELECT count(*) FROM inquiry_contacts;")"
+# Count rows for this run's address before and after, so the check stays correct when re-run without `down -v`
+INQ_SQL="SELECT count(*) FROM inquiry_contacts WHERE email = 'ichiro.suzuki@example.invalid';"
+pre_inq="$(docker compose exec -T db psql -U postgres -d lab_site -t -A -c "$INQ_SQL")"
 python3 - <<'PY'
 import json, os, sys
 sys.path.insert(0, os.environ["TMP_DIR"])
@@ -313,9 +320,9 @@ st, _, text = req("POST", "/api/inquiries", {"full_name": "鈴木 一郎", "emai
 if st != 201 or json.loads(text) != {"status": "received"}:
     sys.exit(f"FAIL: normal inquiry submission expected 201 received, got {st} {text[:200]}")
 PY
-post_inq="$(docker compose exec -T db psql -U postgres -d lab_site -t -A -c "SELECT count(*) FROM inquiry_contacts WHERE email = 'ichiro.suzuki@example.invalid';")"
-if [[ ! "$pre_inq" =~ ^[0-9]+$ || "$post_inq" != "1" ]]; then
-  echo "FAIL: inquiry was not stored exactly once (pre_total=${pre_inq}, matching_rows=${post_inq})" >&2
+post_inq="$(docker compose exec -T db psql -U postgres -d lab_site -t -A -c "$INQ_SQL")"
+if [[ ! "$pre_inq" =~ ^[0-9]+$ || ! "$post_inq" =~ ^[0-9]+$ || $((post_inq - pre_inq)) -ne 1 ]]; then
+  echo "FAIL: inquiry was not stored exactly once in this run (matching_rows before=${pre_inq}, after=${post_inq})" >&2
   exit 1
 fi
 echo "PASS [3c]: PID 1 uid=${pid1_uid}, API docs 404, direct port closed, inquiry form still accepts submissions (INSERT-only)."
