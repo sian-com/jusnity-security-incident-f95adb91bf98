@@ -275,6 +275,8 @@ denied_queries = [
     ("update_account_role", "UPDATE cms_accounts SET role = 'admin' WHERE username = 'lab_viewer'"),
     ("reactivate_default_admin", "UPDATE cms_accounts SET is_active = TRUE WHERE username = 'lab_admin'"),
     ("insert_account", "INSERT INTO cms_accounts (username, password_hash, role) VALUES ('x', 'x', 'admin')"),
+    # explicit primary key: do not let a sequence-permission error mask an INSERT grant on cms_accounts
+    ("insert_account_explicit_id", "INSERT INTO cms_accounts (account_id, username, password_hash, role) VALUES (2147480000, 'x2', 'x', 'admin')"),
     ("select_audit", "SELECT * FROM cms_audit_logs LIMIT 1"),
     ("update_audit", "UPDATE cms_audit_logs SET decision = 'allowed'"),
     ("delete_audit", "DELETE FROM cms_audit_logs"),
